@@ -53,6 +53,9 @@ func (rw *responseWriter) Body() []byte {
 	return rw.body
 }
 
+// Kompilasi regex HANYA SEKALI di level global
+var newlineRegex = regexp.MustCompile(`\r?\n`)
+
 func (s *service) MiddlewareLogger() gin.HandlerFunc {
 	return func(c *gin.Context) {
 
@@ -77,8 +80,7 @@ func (s *service) MiddlewareLogger() gin.HandlerFunc {
 
 		h.RestoreRequestBody(c, requestBody)
 
-		re := regexp.MustCompile(`\r?\n`)
-		reqMessage := re.ReplaceAllString(string(requestBody), "")
+		reqMessage := newlineRegex.ReplaceAllString(string(requestBody), "")
 		reqMessage = strings.ReplaceAll(reqMessage, " ", "")
 
 		logMessage := fmt.Sprintf("path:%s, method: %s,\n requestBody: %v", c.Request.URL.EscapedPath(), c.Request.Method, reqMessage)

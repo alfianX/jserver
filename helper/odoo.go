@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/joho/godotenv/autoload"
@@ -166,152 +167,129 @@ func SendToOdoo(hostAddress, name, categ, trxType, hostName, data string) error 
 	return nil
 }
 
+var trxJournalCache = struct {
+	sync.RWMutex
+	records map[string]string
+}{records: make(map[string]string)}
+
 func CheckCodeTrxJournal(code, hostAddress string) (string, error) {
+	err := refreshTrxJournalCache(hostAddress)
+	return trxJournalCodeResult(code, err)
+}
+
+func refreshTrxJournalCache(hostAddress string) error {
 	payload := map[string]interface{}{
 		"model":  "iid.transaction.journal",
-		"domain": [][]interface{}{{"code", "=", code}},
-		"fields": []string{"name"},
+		"fields": []string{"code", "name"},
 	}
 
-	reqOdoo, _ := json.Marshal(payload)
+	reqOdoo, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
 
 	exReqOdoo, err := http.NewRequest("GET", hostAddress, bytes.NewReader(reqOdoo))
 	if err != nil {
-		return "error", err
+		return err
 	}
-
-	exReqOdoo.Header.Add("Content-Type", "application/json")
+	exReqOdoo.Header.Set("Content-Type", "application/json")
 
 	tr := &http.Transport{
-		// Konfigurasi TLS
 		TLSClientConfig: &tls.Config{
-			// Ini adalah baris kunci untuk mematikan verifikasi sertifikat
 			InsecureSkipVerify: true,
 		},
 	}
-
 	clientOdoo := &http.Client{
 		Timeout:   60 * time.Second,
 		Transport: tr,
 	}
+	defer clientOdoo.CloseIdleConnections()
+
 	respOdoo, err := clientOdoo.Do(exReqOdoo)
 	if err != nil {
-		return "error", err
+		return err
 	}
-
 	defer respOdoo.Body.Close()
 
-	body, _ := io.ReadAll(respOdoo.Body)
-
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "error", err
+	if respOdoo.StatusCode < http.StatusOK || respOdoo.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("odoo returned HTTP status %s", respOdoo.Status)
 	}
 
-	var record string
-	var resErr error
+	var response struct {
+		Result []json.RawMessage `json:"result"`
+	}
+	if err := json.NewDecoder(respOdoo.Body).Decode(&response); err != nil {
+		return err
+	}
+	if len(response.Result) == 0 {
+		return errors.New("odoo returned an invalid transaction journal response")
+	}
 
-	// Traverse and check if records exist
-	if result, ok := parsed["result"].([]interface{}); ok && len(result) > 0 {
-		if dataObj, ok := result[0].(map[string]interface{}); ok {
-			if _, ok := dataObj["records"]; ok {
-				// ✅ records exist
-				// fmt.Println("Records found:", records)
-				record = "ok"
-				resErr = nil
-			} else {
-				// ❌ records not found
-				// fmt.Println("No 'records' field found")
-				record = "error"
-				resErr = errors.New("no 'records' field found")
-			}
+	var result struct {
+		Status  string `json:"status"`
+		Records *[]struct {
+			Code string `json:"code"`
+			Name string `json:"name"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal(response.Result[0], &result); err != nil {
+		return err
+	}
+	if result.Status != "success" || result.Records == nil {
+		return errors.New("odoo returned an invalid transaction journal response")
+	}
+
+	records := make(map[string]string, len(*result.Records))
+	for _, record := range *result.Records {
+		if record.Code != "" && record.Name != "" {
+			records[record.Code] = record.Name
 		}
-	} else {
-		// fmt.Println("Invalid or missing 'result'")
-		record = "error"
-		resErr = errors.New("invalid or missing 'result'")
 	}
+	if len(records) > 0 {
+		trxJournalCache.Lock()
+		trxJournalCache.records = records
+		trxJournalCache.Unlock()
+	}
+	return nil
+}
 
-	return record, resErr
+func trxJournalCodeResult(code string, fetchErr error) (string, error) {
+	trxJournalCache.RLock()
+	_, found := trxJournalCache.records[code]
+	hasCache := len(trxJournalCache.records) > 0
+	trxJournalCache.RUnlock()
+
+	if fetchErr != nil && !hasCache {
+		return "error", fetchErr
+	}
+	if found {
+		return "ok", nil
+	}
+	return "error", nil
 }
 
 func CheckNameTrxJournal(name, hostAddress string) (string, error) {
-	payload := map[string]interface{}{
-		"model":  "iid.transaction.journal",
-		"domain": [][]interface{}{{"name", "=", name}},
-		"fields": []string{"code"},
-	}
+	fetchErr := refreshTrxJournalCache(hostAddress)
 
-	reqOdoo, _ := json.Marshal(payload)
-
-	exReqOdoo, err := http.NewRequest("GET", hostAddress, bytes.NewReader(reqOdoo))
-	if err != nil {
-		return "error", err
-	}
-
-	exReqOdoo.Header.Add("Content-Type", "application/json")
-
-	tr := &http.Transport{
-		// Konfigurasi TLS
-		TLSClientConfig: &tls.Config{
-			// Ini adalah baris kunci untuk mematikan verifikasi sertifikat
-			InsecureSkipVerify: true,
-		},
-	}
-
-	clientOdoo := &http.Client{
-		Timeout:   60 * time.Second,
-		Transport: tr,
-	}
-	respOdoo, err := clientOdoo.Do(exReqOdoo)
-	if err != nil {
-		return "error", err
-	}
-
-	defer respOdoo.Body.Close()
-
-	body, _ := io.ReadAll(respOdoo.Body)
-
-	var parsed map[string]interface{}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return "error", err
-	}
-
-	var record string
-	var resErr error
-
-	// Traverse and check if records exist
-	if result, ok := parsed["result"].([]interface{}); ok && len(result) > 0 {
-		if dataObj, ok := result[0].(map[string]interface{}); ok {
-			if records, ok := dataObj["records"].([]interface{}); ok && len(records) > 0 {
-				if recordMap, ok := records[0].(map[string]interface{}); ok {
-					if code, ok := recordMap["code"].(string); ok {
-						// ✅ Ambil code
-						// fmt.Println("CODE:", code)
-						record = code
-						resErr = nil
-					} else {
-						record = "error"
-						// resErr = errors.New("'code' field missing or not a string")
-						resErr = errors.New("nothing")
-					}
-				} else {
-					record = "error"
-					// resErr = errors.New("record[0] is not an object")
-					resErr = errors.New("nothing")
-				}
-			} else {
-				record = "error"
-				// resErr = errors.New("'records' field missing or empty")
-				resErr = errors.New("nothing")
-			}
+	trxJournalCache.RLock()
+	var code string
+	for cachedCode, cachedName := range trxJournalCache.records {
+		if cachedName == name {
+			code = cachedCode
+			break
 		}
-	} else {
-		// fmt.Println("Invalid or missing 'result'")
-		record = "error"
-		// resErr = errors.New("invalid or missing 'result'")
-		resErr = errors.New("nothing")
 	}
+	hasCache := len(trxJournalCache.records) > 0
+	trxJournalCache.RUnlock()
 
-	return record, resErr
+	if fetchErr != nil && !hasCache {
+		return "error", fetchErr
+	}
+	if code != "" {
+		return code, nil
+	}
+	if fetchErr != nil {
+		return "error", nil
+	}
+	return "error", errors.New("nothing")
 }

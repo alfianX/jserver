@@ -157,7 +157,7 @@ func (s Service) CardPaymentSendToOdoo(ctx context.Context, cfg config.Config, j
 		err = helper.SendToOdoo(cfg.CnfGlob.OdooURL+"/iid_api_manage", name, "Transaction", code, "Arthajasa", jsonString)
 		if err != nil {
 			fmt.Println("Cron-Card-Payment - Send to odoo : " + err.Error())
-			helper.ErrorLog("Cron-Card-Payment - Send to odoo  : "+err.Error(), "card_payment")
+			helper.ErrorLog(fmt.Sprintf("Cron-Card-Payment - Send to odoo  : %v, error: %v", jsonString, err), "card_payment")
 			break
 		}
 

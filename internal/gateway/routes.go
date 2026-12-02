@@ -7,12 +7,14 @@ import (
 	"gorm.io/gorm"
 )
 
-func RegisterRoutes(r *gin.Engine, lg *logrus.Logger, db *gorm.DB) {
-	handler := handler.NewHandler(lg, r, db)
+func RegisterRoutes(r *gin.Engine, lg *logrus.Logger, db *gorm.DB) func() {
+	h := handler.NewHandler(lg, r, db)
 
-	r.Use(handler.MiddlewareLogger())
-	r.GET("/healthz", handler.Health)
+	r.Use(h.MiddlewareLogger())
+	r.GET("/healthz", h.Health)
 	s := r.Group("/api/jserver")
-	s.Any("/*action", handler.Actions)
+	s.Any("/*action", h.Actions)
 	// s.GET("/createKeyRSA", handler.CreateKeyRSA)
+
+	return h.Close
 }

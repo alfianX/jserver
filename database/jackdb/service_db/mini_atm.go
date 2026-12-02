@@ -94,89 +94,99 @@ func (s Service) SendToOdoo(ctx context.Context, cfg config.Config, jackdbParamS
 
 	for _, row := range data {
 		var payload types.MiniAtmOdoo
+		ok := false
 
-		payload.SerialNumber = row.SerialNumber
-		payload.TrxType = row.TrxType
-		payload.Mti = row.Mti
-		payload.Procode = row.Procode
-		payload.Stan = row.Stan
-		payload.Trace = row.Trace
-		payload.Tid = row.Tid
-		payload.Mid = row.Mid
-		payload.ExternalStoreId = row.Mid + "." + row.Tid
-		payload.Pan = row.Pan
-		payload.Amount = row.Amount
-		payload.PaymentDate = row.TransactionDate.UTC().Format(time.RFC3339)
-		payload.Nii = row.Nii
-		payload.De63 = row.De63
-		payload.ResponseCode = row.ResponseCode
-		payload.TransactionDateResponse = row.TransactionDateResponse.UTC().Format(time.RFC3339)
-		payload.PaymentReferenceNo = row.Rrn
-
-		jsonBytes, err := json.Marshal(payload)
-		if err != nil {
-			fmt.Println("Cron-Mini-ATM - Marshal json odoo : " + err.Error())
-			helper.ErrorLog("Cron-Mini-ATM - Marshal json odoo : "+err.Error(), "mini_atm")
-			break
+		switch row.ResponseCode {
+		case "00":
+			ok = true
+		case "68":
+			ok = true
 		}
 
-		jsonString := string(jsonBytes)
+		if ok {
+			payload.SerialNumber = row.SerialNumber
+			payload.TrxType = row.TrxType
+			payload.Mti = row.Mti
+			payload.Procode = row.Procode
+			payload.Stan = row.Stan
+			payload.Trace = row.Trace
+			payload.Tid = row.Tid
+			payload.Mid = row.Mid
+			payload.ExternalStoreId = row.Mid + "." + row.Tid
+			payload.Pan = row.Pan
+			payload.Amount = row.Amount / 100
+			payload.PaymentDate = row.TransactionDate.In(time.FixedZone("WIB", 7*3600)).Format("2006-01-02T15:04:05Z")
+			payload.Nii = row.Nii
+			payload.De63 = row.De63
+			payload.ResponseCode = row.ResponseCode
+			payload.TransactionDateResponse = row.TransactionDateResponse.In(time.FixedZone("WIB", 7*3600)).Format("2006-01-02T15:04:05Z")
+			payload.PaymentReferenceNo = row.Rrn
 
-		// var code string
-		// var name string
-		// switch row.TrxType {
-		// case "INFO SALDO":
-		// 	code = "034"
-		// 	name = "Arthajasa PG Info Saldo"
-		// case "TRANSFER":
-		// 	code = "032"
-		// 	name = "Arthajasa PG Transfer"
-		// case "TARIK TUNAI":
-		// 	code = "033"
-		// 	name = "Arthajasa PG Tarik Tunai"
-		// }
-		var trxType string
-		if row.MerchantGroup == "AGENT" {
-			trxType = row.TrxType
-		} else if row.MerchantGroup == "MERCHANT" {
-			trxType = "SALE"
-		}
+			jsonBytes, err := json.Marshal(payload)
+			if err != nil {
+				fmt.Println("Cron-Mini-ATM - Marshal json odoo : " + err.Error())
+				helper.ErrorLog("Cron-Mini-ATM - Marshal json odoo : "+err.Error(), "mini_atm")
+				break
+			}
 
-		name, code, err := jackdbParamService.CodeOdooGetName(ctx, row.Host, trxType)
-		if err != nil {
-			fmt.Println("Cron-Card-Payment - Get code odoo : " + err.Error())
-			helper.ErrorLog("Cron-Card-Payment - Get code odoo : "+err.Error(), "mini_atm")
-			break
-		}
+			jsonString := string(jsonBytes)
 
-		// cookie, err := helper.AuthenticateOdoo(cfg.CnfGlob.OdooURL + "/web/session/authenticate")
-		// if err != nil {
-		// 	fmt.Println("Cron-Mini-ATM - Get cookie odoo : " + err.Error())
-		// 	helper.ErrorLog("Cron-Mini-ATM - Get cookie odoo : " + err.Error())
-		// 	break
-		// }
+			// var code string
+			// var name string
+			// switch row.TrxType {
+			// case "INFO SALDO":
+			// 	code = "034"
+			// 	name = "Arthajasa PG Info Saldo"
+			// case "TRANSFER":
+			// 	code = "032"
+			// 	name = "Arthajasa PG Transfer"
+			// case "TARIK TUNAI":
+			// 	code = "033"
+			// 	name = "Arthajasa PG Tarik Tunai"
+			// }
+			var trxType string
+			if row.MerchantGroup == "AGENT" {
+				trxType = row.TrxType
+			} else if row.MerchantGroup == "MERCHANT" {
+				trxType = "SALE"
+			}
 
-		// if cookie == "" {
-		// 	fmt.Println("Cron-Mini-ATM - Cookie odoo empty!")
-		// 	helper.ErrorLog("Cron-Mini-ATM - Cookie odoo empty!")
-		// 	break
-		// }
+			name, code, err := jackdbParamService.CodeOdooGetName(ctx, row.Host, trxType)
+			if err != nil {
+				fmt.Println("Cron-Card-Payment - Get code odoo : " + err.Error())
+				helper.ErrorLog("Cron-Card-Payment - Get code odoo : "+err.Error(), "mini_atm")
+				break
+			}
 
-		err = helper.SendToOdoo(cfg.CnfGlob.OdooURL+"/iid_api_manage", name, "Transaction", code, "Arthajasa", jsonString)
-		if err != nil {
-			fmt.Println("Cron-Mini-ATM - Send to odoo : " + err.Error())
-			helper.ErrorLog("Cron-Mini-ATM - Send to odoo  : "+err.Error(), "mini_atm")
-			break
-		}
+			// cookie, err := helper.AuthenticateOdoo(cfg.CnfGlob.OdooURL + "/web/session/authenticate")
+			// if err != nil {
+			// 	fmt.Println("Cron-Mini-ATM - Get cookie odoo : " + err.Error())
+			// 	helper.ErrorLog("Cron-Mini-ATM - Get cookie odoo : " + err.Error())
+			// 	break
+			// }
 
-		err = s.repo.MiniAtmUpdateFlagOdoo(ctx, s.repo.Db, &model.MiniAtm{
-			ID:       row.ID,
-			FlagOdoo: 1,
-		})
-		if err != nil {
-			fmt.Println("Cron-Mini-ATM - Update flag odoo : " + err.Error())
-			helper.ErrorLog("Cron-Mini-ATM - Update flag odoo  : "+err.Error(), "mini_atm")
-			break
+			// if cookie == "" {
+			// 	fmt.Println("Cron-Mini-ATM - Cookie odoo empty!")
+			// 	helper.ErrorLog("Cron-Mini-ATM - Cookie odoo empty!")
+			// 	break
+			// }
+
+			err = helper.SendToOdoo(cfg.CnfGlob.OdooURL+"/iid_api_manage", name, "Transaction", code, "Arthajasa", jsonString)
+			if err != nil {
+				fmt.Println("Cron-Mini-ATM - Send to odoo : " + err.Error())
+				helper.ErrorLog(fmt.Sprintf("Cron-Mini-ATM - Send to odoo  : %v, error: %v", jsonString, err), "mini_atm")
+				break
+			}
+
+			err = s.repo.MiniAtmUpdateFlagOdoo(ctx, s.repo.Db, &model.MiniAtm{
+				ID:       row.ID,
+				FlagOdoo: 1,
+			})
+			if err != nil {
+				fmt.Println("Cron-Mini-ATM - Update flag odoo : " + err.Error())
+				helper.ErrorLog("Cron-Mini-ATM - Update flag odoo  : "+err.Error(), "mini_atm")
+				break
+			}
 		}
 	}
 }

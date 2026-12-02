@@ -21,12 +21,23 @@ func (p *service) getReflectClient(addr string) (*grpc.ClientConn, *grpcreflect.
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	// 1. Cek apakah koneksi ke alamat ini sudah ada di cache
+	if conn, exists := p.grpcConns[addr]; exists {
+		rClient := p.reflectClients[addr]
+		return conn, rClient, nil
+	}
+
+	// 2. Jika belum ada, buat koneksi baru
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, nil, err
 	}
 
 	rClient := grpcreflect.NewClientAuto(context.Background(), conn)
+
+	// 3. Simpan koneksi yang baru dibuat ke dalam cache
+	p.grpcConns[addr] = conn
+	p.reflectClients[addr] = rClient
 
 	return conn, rClient, nil
 }

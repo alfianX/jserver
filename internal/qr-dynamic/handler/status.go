@@ -3,7 +3,9 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
+	"time"
 
 	h "github.com/alfianX/jserver/helper"
 	"github.com/alfianX/jserver/types"
@@ -84,11 +86,30 @@ func (s *Service) Status(ctx context.Context, req *structpb.Struct) (*structpb.S
 		return nil, status.Errorf(codes.Internal, "Service malfunction, code : U0")
 	}
 
-	err = h.SendToOdoo(s.config.CnfGlob.OdooURL+"/iid_api_manage", host, "Transaction", hostCode, host, requestData)
-	if err != nil {
-		h.ErrorLog("QR-Dynamic - Send to odoo : "+err.Error(), "qr_dynamic")
-		return nil, status.Errorf(codes.Internal, "Service malfunction, code : O5")
-	}
+	// ====================================================================
+	// LOGIC RETRY SEND TO ODOO (ASYNCHRONOUS BACKGROUND TASK)
+	// ====================================================================
+	go func() {
+		for {
+			// Memanggil SendToOdoo
+			errOdoo := h.SendToOdoo(s.config.CnfGlob.OdooURL+"/iid_api_manage", host, "Transaction", hostCode, host, requestData)
+
+			// Jika errOdoo nil (sukses), keluar dari loop background
+			if errOdoo == nil {
+				// Anda bisa menambahkan log sukses di sini jika mau
+				fmt.Println("Success send to Odoo")
+				return
+			}
+
+			fmt.Println("Send odoo failed, retrying in 1 minute")
+			// Jika gagal, catat error ke log
+			h.ErrorLog(fmt.Sprintf("QR-Dynamic - Send to odoo failed, retrying in 1 minute. Request: %v, Error: %v", requestData, errOdoo), "qr_dynamic")
+
+			// Tunggu 1 menit sebelum mengulang loop
+			time.Sleep(1 * time.Minute)
+		}
+	}()
+	// ====================================================================
 
 	return h.RespondGrpc(response), nil
 }

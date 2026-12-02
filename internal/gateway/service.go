@@ -18,9 +18,10 @@ import (
 )
 
 type Service struct {
-	logger *logrus.Logger
-	router *gin.Engine
-	config config.Config
+	logger       *logrus.Logger
+	router       *gin.Engine
+	config       config.Config
+	closeHandler func()
 }
 
 func NewService() (*Service, error) {
@@ -46,12 +47,13 @@ func NewService() (*Service, error) {
 		AllowCredentials: true,
 	}))
 
-	RegisterRoutes(router, log, db)
+	cleanupFunc := RegisterRoutes(router, log, db)
 
 	s := Service{
-		logger: log,
-		config: cnf,
-		router: router,
+		logger:       log,
+		config:       cnf,
+		router:       router,
+		closeHandler: cleanupFunc,
 	}
 
 	return &s, nil
@@ -88,6 +90,12 @@ func (s *Service) Run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("graceful shutdown did not complete: %w", err)
 		}
+
+		if s.closeHandler != nil {
+			s.logger.Info("Menutup seluruh koneksi gRPC yang di-cache...")
+			s.closeHandler()
+		}
+
 		wg.Wait()
 		s.logger.Info("Server was shutdown gracefully")
 	}
